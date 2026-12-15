@@ -181,12 +181,14 @@ Form form = forms.getForm("550e8400-e29b-41d4-a716-446655440000");
 | `signatureConfirmationLabel` | `String` | Label for signature confirmation |
 | `submissionCount` | `int` | Total submissions received |
 | `type` | `String` | Optional form type (e.g. `marketing_form`) |
-| `subscriptionListId` | `String` | Optional marketing subscription list ID |
+| `subscriptionListId` | `String` | Legacy Paubox Marketing subscription list linked to the form, if any (see below) |
 | `oldFormId` | `Integer` | Legacy form ID, if migrated |
 | `deleted` | `boolean` | Whether the form is soft-deleted |
 | `archived` | `boolean` | Whether the form is archived |
 | `createdAt` | `String` | ISO 8601 creation timestamp |
 | `updatedAt` | `String` | ISO 8601 last-updated timestamp |
+
+`subscriptionListId` links a form to a legacy Paubox Marketing subscription list. The Forms service still honours it for forms already linked that way, but new forms should be linked to a static Marketing segment in the Email API with `POST https://api.paubox.com/v1/email/segments/{segment_id}/forms` (body `{"form_id": "..."}`), which the SDK wraps as [`MarketingService.linkFormToSegment`](#segments).
 
 Throws `IOException` if the form is not found (404).
 
@@ -323,7 +325,7 @@ String newFormId = forms.createForm(request);
 | `recipient` | `String` | No | Comma-separated emails notified on submission |
 | `signable` | `Boolean` | No | Whether the form has a signature field |
 | `signatureConfirmationLabel` | `String` | No | Label for signature confirmation |
-| `subscriptionListId` | `String` | No | Marketing subscription list ID |
+| `subscriptionListId` | `String` | No | Legacy Paubox Marketing subscription list ID (see [`getForm`](#getform)) |
 | `type` | `String` | No | Form type (e.g. `marketing_form`) |
 | `active` | `Boolean` | No | Whether the form accepts submissions |
 | `submissionCount` | `Integer` | No | Initial submission count |
@@ -378,7 +380,7 @@ UpdateFormResponse response = forms.updateForm(formId, request);
 | `vanityUrl` | `String` | New vanity URL slug |
 | `recipient` | `String` | Comma-separated notification emails |
 | `active` | `Boolean` | Enable/disable submissions |
-| `subscriptionListId` | `String` | Marketing subscription list ID |
+| `subscriptionListId` | `String` | Legacy Paubox Marketing subscription list ID (see [`getForm`](#getform)) |
 
 **UpdateFormResponse fields**
 
@@ -751,3 +753,451 @@ try {
 The service's own message is promoted onto the exception message, since a bare status says
 nothing about which field was wrong. A body that is not JSON leaves the message as just the
 status, with the raw body still on `getResponseBody()`.
+
+## Email API: Marketing
+
+Base URL: `https://api.paubox.com/v1/email`  
+Authentication: `Authorization: Token token={API_KEY}`, the same Email API key the email endpoints use
+
+Contacts, segments, topics, events, broadcasts, automations, imports, exports, templates,
+suppressions, settings and the audit log are part of the Paubox Email API. `MarketingService` covers
+every customer operation in the contract. Keys with the `email_api` or `marketing` scope both work;
+there is no separate key.
+
+### Setup
+
+```java
+import com.paubox.service.MarketingInterface;
+import com.paubox.service.MarketingService;
+
+ConfigurationManager.getProperties("/path/to/config.properties");
+MarketingInterface marketing = new MarketingService();
+```
+
+The no-arg constructor reads `Constants.API_KEY` (the `APIKEY` property). `new MarketingService(apiKey)`
+takes the key directly, and `new MarketingService(apiKey, baseUrl, transport)` takes a base URL and a
+`WebhookTransport`, for staging and tests.
+
+### Conventions
+
+- **Request bodies** are `Map<String, Object>` with the contract's snake_case field names. They are
+  sent as JSON as given, so a `null` value is sent as `null` (for example, to clear a contact
+  property).
+- **Creates and updates** that the contract answers with `{"object", "id"}` return
+  `MarketingObjectResponse` (`getObject()`, `getId()`). **Deletes** return the same type with
+  `isDeleted()` set to `true`.
+- **Lists** return `MarketingListResponse`: `getObject()` (`"list"`), `isHasMore()` and `getData()`, a
+  `List<JsonNode>`, newest first.
+- **Everything else** (single reads, status changes, previews, metrics, imports, exports, templates,
+  suppressions, settings) returns the response body as a Jackson `JsonNode`. Templates and template
+  folders answer create, update, publish, duplicate and revert with the full object, as do
+  `createSuppression`, `createExport` (HTTP 202), `createContactImport` and `startContactImport`;
+  those are not `{"object", "id"}` references.
+- **Path ids** are URL-encoded (a space is sent as `%20`), so contacts can be addressed by email,
+  events by name, templates by alias and suppressions by email address.
+- Timestamps are RFC 3339 strings and ids are UUIDs.
+
+### Paging and filters
+
+Every `list*` method takes a `MarketingListRequest`, or `null` for the first page with the default
+size.
+
+| Field | Type | Description |
+|---|---|---|
+| `limit` | `Integer` | 1-100, default 20 |
+| `after` | `String` | The `id` of the last item you have: returns the next (older) page |
+| `before` | `String` | The `id` of the first item you have: returns the previous (newer) page |
+| `setParam(name, value)` | `Object` | Any other query filter from the contract (`status`, `search`, `type`, ...). A `Collection` is sent comma-separated; a `null` value is left out |
+
+```java
+MarketingListRequest request = new MarketingListRequest();
+request.setLimit(100);
+MarketingListResponse page = marketing.listContacts(request);
+
+while (page.isHasMore()) {
+    List<JsonNode> rows = page.getData();
+    request.setAfter(rows.get(rows.size() - 1).get("id").asText());
+    page = marketing.listContacts(request);
+}
+```
+
+The metrics methods take their query parameters as a `Map<String, Object>` in the same way.
+
+### Errors
+
+A non-2xx response throws `com.paubox.common.PauboxEmailApiException`. Errors come back in one of
+two formats:
+
+- Marketing resources (contacts, segments, broadcasts and the rest) answer
+  `{"statusCode": 403, "name": "invalid_api_key", "message": "API key is invalid"}`.
+- Templates, template folders and suppressions answer authentication failures (a bad key or an
+  inactive account) as
+  `{"errors": [{"code": 401, "title": "Invalid Access Token", "details": "Access token is missing or does not match endpoint username"}]}`.
+  Their other errors use the first format.
+
+`getName()` is `name`, or `errors[0].title` when there is no `name`; the message carries `message`,
+or `errors[0].details`. The HTTP status (also `errors[0].code`) is on `getStatusCode()`. Switch on
+the status and `getName()`, since the message is for people and can change.
+
+`getMessage()` and `getUrl()` never carry the values you put in the path or query: each id, email
+address, event name or template alias is replaced with `{redacted}` and the query string is dropped,
+so contact email addresses don't end up in logs. `getResponseBody()` is the raw response.
+
+```java
+try {
+    marketing.createContact(contact);
+} catch (PauboxEmailApiException e) {
+    e.getStatusCode();   // 409, or 0 when the request never left the SDK
+    e.getName();         // "conflict"
+    e.getMessage();      // POST https://api.paubox.com/v1/email/contacts failed: HTTP 409 conflict: ...
+    e.getUrl();          // https://api.paubox.com/v1/email/contacts/{redacted} for a path with an id
+    e.getResponseBody(); // raw response
+}
+```
+
+| Status | `name` | When |
+|---|---|---|
+| 401 | `missing_api_key` | No key was sent |
+| 401 | `Invalid Access Token` | Templates, template folders and suppressions: the key is wrong or the account isn't active |
+| 403 | `invalid_api_key` | The key is unknown, revoked or lacks the `email_api` / `marketing` scope |
+| 403 | `forbidden` | The key's Email API account isn't active |
+| 404 | `not_found` | The resource isn't one of your account's |
+| 409 | `conflict` | A duplicate name or email, or the resource's state doesn't allow the action |
+| 422 | `validation_error` | A field outside its rules; the message names it |
+| 429 | `rate_limit_exceeded` | Back off and retry |
+| 500 | `internal_server_error` | Something failed on Paubox's side |
+| 503 | `service_unavailable` | A dependency is unreachable. Retry with backoff |
+
+A null body, an empty id, an id of `.` or `..`, an empty recipients `type`, or an empty email or id
+list is rejected locally with
+`getStatusCode()` of 0, before any request is made.
+
+---
+
+### Contacts
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listContacts(MarketingListRequest)` | `GET /contacts` (filters `segment_id`, `search`, `deleted`, `status`) | `MarketingListResponse` |
+| `createContact(Map)` | `POST /contacts` | `MarketingObjectResponse` |
+| `getContact(String contact)` | `GET /contacts/{contact}` | `JsonNode` |
+| `updateContact(String contact, Map)` | `PATCH /contacts/{contact}` | `MarketingObjectResponse` |
+| `deleteContact(String contact)` | `DELETE /contacts/{contact}` | `MarketingObjectResponse` |
+| `restoreContact(String contact)` | `POST /contacts/{contact}/restore` | `MarketingObjectResponse` |
+| `listContactSegments(String contact, MarketingListRequest)` | `GET /contacts/{contact}/segments` | `MarketingListResponse` |
+| `addContactToSegment(String contact, String segmentId)` | `POST /contacts/{contact}/segments/{segment_id}` | `MarketingObjectResponse` |
+| `removeContactFromSegment(String contact, String segmentId)` | `DELETE /contacts/{contact}/segments/{segment_id}` | `MarketingObjectResponse` |
+| `listContactTopics(String contact, MarketingListRequest)` | `GET /contacts/{contact}/topics` | `MarketingListResponse` |
+| `updateContactTopics(String contact, Map)` | `PATCH /contacts/{contact}/topics` | `MarketingObjectResponse` |
+| `listContactActivity(String contact, MarketingListRequest)` | `GET /contacts/{contact}/activity` (filter `type`) | `MarketingListResponse` |
+| `getContactEngagement(String contact)` | `GET /contacts/{contact}/engagement` | `JsonNode` |
+| `listContactConsentHistory(String contact, MarketingListRequest)` | `GET /contacts/{contact}/consent-history` | `MarketingListResponse` |
+
+`contact` is the contact's id or email address. Deleting is a soft delete; `restoreContact` brings the
+contact back within 30 days.
+
+```java
+Map<String, Object> contact = new HashMap<>();
+contact.put("email", "jane@example.com");
+contact.put("first_name", "Jane");
+MarketingObjectResponse created = marketing.createContact(contact);
+
+JsonNode jane = marketing.getContact("jane@example.com");
+
+Map<String, Object> properties = new HashMap<>();
+properties.put("plan", "pro");
+marketing.updateContact("jane@example.com", Collections.singletonMap("properties", properties));
+```
+
+### Contact properties
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listContactProperties(MarketingListRequest)` | `GET /contact-properties` | `MarketingListResponse` |
+| `createContactProperty(Map)` | `POST /contact-properties` | `MarketingObjectResponse` |
+| `getContactProperty(String id)` | `GET /contact-properties/{id}` | `JsonNode` |
+| `updateContactProperty(String id, Map)` | `PATCH /contact-properties/{id}` | `MarketingObjectResponse` |
+| `deleteContactProperty(String id)` | `DELETE /contact-properties/{id}` | `MarketingObjectResponse` |
+
+```java
+Map<String, Object> property = new HashMap<>();
+property.put("key", "plan");
+property.put("type", "string");
+property.put("fallback_value", "free");
+marketing.createContactProperty(property);
+```
+
+### Contact imports
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listContactImports(MarketingListRequest)` | `GET /contacts/imports` (filter `status`) | `MarketingListResponse` |
+| `createContactImport(Map)` | `POST /contacts/imports` | `JsonNode` |
+| `getContactImport(String id)` | `GET /contacts/imports/{id}` | `JsonNode` |
+| `previewContactImport(String id)` | `GET /contacts/imports/{id}/preview` | `JsonNode` |
+| `startContactImport(String id, Map)` | `POST /contacts/imports/{id}/start` | `JsonNode` |
+
+Create the import with the file's exact size, `PUT` the file to the returned `upload.url` with the
+returned headers, preview it, then start it with a column map. Poll `getContactImport` until
+`status` is `completed`, `failed` or `stopped`. The SDK sends the JSON (presigned upload) form of
+`POST /contacts/imports`; the single-request `multipart/form-data` form is not wrapped.
+
+```java
+Map<String, Object> upload = new HashMap<>();
+upload.put("file_name", "contacts.csv");
+upload.put("content_type", "text/csv");
+upload.put("size_bytes", 48213);
+JsonNode contactImport = marketing.createContactImport(upload);
+String uploadUrl = contactImport.get("upload").get("url").asText();
+
+Map<String, Object> start = new HashMap<>();
+start.put("column_map", Collections.singletonMap("email", "Email"));
+start.put("on_conflict", "upsert");
+marketing.startContactImport(contactImport.get("id").asText(), start);
+```
+
+### Segments
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listSegments(MarketingListRequest)` | `GET /segments` (filter `type`) | `MarketingListResponse` |
+| `createSegment(Map)` | `POST /segments` | `MarketingObjectResponse` |
+| `previewSegment(Map)` | `POST /segments/preview` | `JsonNode` |
+| `getSegmentMetrics(Map params)` | `GET /segments/metrics` (`metrics`, `dimensions`, `segment_id`) | `JsonNode` |
+| `getSegment(String id)` | `GET /segments/{id}` | `JsonNode` |
+| `updateSegment(String id, Map)` | `PATCH /segments/{id}` | `MarketingObjectResponse` |
+| `deleteSegment(String id)` | `DELETE /segments/{id}` | `MarketingObjectResponse` |
+| `listSegmentContacts(String id, MarketingListRequest)` | `GET /segments/{id}/contacts` | `MarketingListResponse` |
+| `linkFormToSegment(String id, String formId)` | `POST /segments/{id}/forms` | `MarketingObjectResponse` |
+| `unlinkFormFromSegment(String id, String formId)` | `DELETE /segments/{id}/forms/{form_id}` | `MarketingObjectResponse` |
+
+Omit `filter` for a static segment. `linkFormToSegment` links a Paubox Forms form to a **static**
+segment: each submission creates or updates the contact and adds it to the segment. It replaces the
+legacy `subscriptionListId` on forms. A form links to at most one segment (409 otherwise), and a
+dynamic segment is 422.
+
+```java
+Map<String, Object> rule = new HashMap<>();
+rule.put("type", "rule");
+rule.put("field", "contact.properties.plan");
+rule.put("operator", "eq");
+rule.put("value", "pro");
+
+Map<String, Object> dynamic = new HashMap<>();
+dynamic.put("name", "Pro plan");
+dynamic.put("filter", rule);
+marketing.createSegment(dynamic);
+
+MarketingObjectResponse signups = marketing.createSegment(Collections.singletonMap("name", "Form signups"));
+marketing.linkFormToSegment(signups.getId(), "your-form-id");
+```
+
+### Topics
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listTopics(MarketingListRequest)` | `GET /topics` | `MarketingListResponse` |
+| `createTopic(Map)` | `POST /topics` | `MarketingObjectResponse` |
+| `getTopic(String id)` | `GET /topics/{id}` | `JsonNode` |
+| `updateTopic(String id, Map)` | `PATCH /topics/{id}` | `MarketingObjectResponse` |
+| `deleteTopic(String id)` | `DELETE /topics/{id}` | `MarketingObjectResponse` |
+
+```java
+Map<String, Object> topic = new HashMap<>();
+topic.put("name", "Product news");
+topic.put("default_subscription", "opt_in");
+topic.put("visibility", "public");
+marketing.createTopic(topic);
+```
+
+### Events
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listEvents(MarketingListRequest)` | `GET /events` (filters `system`, `search`) | `MarketingListResponse` |
+| `createEvent(Map)` | `POST /events` | `MarketingObjectResponse` |
+| `sendEvent(Map)` | `POST /events/send` | `JsonNode` |
+| `getEvent(String event)` | `GET /events/{id}` | `JsonNode` |
+| `updateEvent(String event, Map)` | `PATCH /events/{id}` | `MarketingObjectResponse` |
+| `deleteEvent(String event)` | `DELETE /events/{id}` | `MarketingObjectResponse` |
+
+`event` is the event definition's id or name. `sendEvent` starts matching automations; send it to
+exactly one of `contact_id`, `email` or `segment_id`.
+
+```java
+Map<String, Object> payload = new HashMap<>();
+payload.put("plan", "pro");
+
+Map<String, Object> event = new HashMap<>();
+event.put("event", "plan_upgraded");
+event.put("email", "jane@example.com");
+event.put("payload", payload);
+JsonNode accepted = marketing.sendEvent(event);
+```
+
+### Broadcasts
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listBroadcasts(MarketingListRequest)` | `GET /broadcasts` (filter `status`) | `MarketingListResponse` |
+| `createBroadcast(Map)` | `POST /broadcasts` | `MarketingObjectResponse` |
+| `getBroadcastMetrics(Map params)` | `GET /broadcasts/metrics` | `JsonNode` |
+| `getBroadcast(String id)` | `GET /broadcasts/{id}` | `JsonNode` |
+| `updateBroadcast(String id, Map)` | `PATCH /broadcasts/{id}` | `MarketingObjectResponse` |
+| `deleteBroadcast(String id)` | `DELETE /broadcasts/{id}` | `MarketingObjectResponse` |
+| `duplicateBroadcast(String id)` | `POST /broadcasts/{id}/duplicate` | `MarketingObjectResponse` |
+| `getBroadcastAudience(String id)` | `GET /broadcasts/{id}/audience` | `JsonNode` |
+| `previewBroadcast(String id, Map)` | `POST /broadcasts/{id}/preview` | `JsonNode` |
+| `testBroadcast(String id, Map)` | `POST /broadcasts/{id}/test` | `JsonNode` |
+| `sendBroadcast(String id, Map)` | `POST /broadcasts/{id}/send` | `JsonNode` |
+| `cancelBroadcast(String id)` | `POST /broadcasts/{id}/cancel` | `JsonNode` |
+| `listBroadcastRecipients(String id, String type, MarketingListRequest)` | `GET /broadcasts/{id}/recipients` (`type` required; filters `email`, `bounce_type`, `url`) | `MarketingListResponse` |
+| `listBroadcastClickedLinks(String id, MarketingListRequest)` | `GET /broadcasts/{id}/clicked-links` | `MarketingListResponse` |
+
+`previewBroadcast` and `sendBroadcast` accept `null` for an empty body. Creating a broadcast makes a
+draft; sending is its own call, and needs a physical address in settings.
+
+```java
+JsonNode audience = marketing.getBroadcastAudience(broadcastId);
+
+Map<String, Object> send = new HashMap<>();
+send.put("scheduled_at", "in 2 hours");
+send.put("expected_recipients_count", audience.get("recipients_count").asInt());
+JsonNode scheduled = marketing.sendBroadcast(broadcastId, send);
+
+Map<String, Object> metrics = new HashMap<>();
+metrics.put("broadcast_id", Arrays.asList(broadcastId));
+JsonNode results = marketing.getBroadcastMetrics(metrics);
+```
+
+### Automations
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listAutomations(MarketingListRequest)` | `GET /automations` (filter `status`) | `MarketingListResponse` |
+| `createAutomation(Map)` | `POST /automations` | `MarketingObjectResponse` |
+| `getAutomationMetrics(Map params)` | `GET /automations/metrics` | `JsonNode` |
+| `getAutomation(String id)` | `GET /automations/{id}` | `JsonNode` |
+| `updateAutomation(String id, Map)` | `PATCH /automations/{id}` | `MarketingObjectResponse` |
+| `deleteAutomation(String id)` | `DELETE /automations/{id}` | `MarketingObjectResponse` |
+| `duplicateAutomation(String id)` | `POST /automations/{id}/duplicate` | `MarketingObjectResponse` |
+| `stopAutomation(String id, Map)` | `POST /automations/{id}/stop` | `JsonNode` |
+| `listAutomationRuns(String id, MarketingListRequest)` | `GET /automations/{id}/runs` (filters `status`, `contact_id`) | `MarketingListResponse` |
+| `getAutomationRun(String id, String runId)` | `GET /automations/{id}/runs/{run_id}` | `JsonNode` |
+
+Automations are created `disabled`; enable one with `updateAutomation(id, {"status": "enabled"})`.
+`stopAutomation` accepts `null`, or `{"cancel_runs": true}` to cancel open runs now.
+
+```java
+marketing.updateAutomation(automationId, Collections.singletonMap("status", "enabled"));
+marketing.stopAutomation(automationId, Collections.singletonMap("cancel_runs", true));
+```
+
+### Exports
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listExports(MarketingListRequest)` | `GET /exports` | `MarketingListResponse` |
+| `createExport(Map)` | `POST /exports` | `JsonNode` |
+| `getExport(String id)` | `GET /exports/{id}` | `JsonNode` |
+
+Poll `getExport` until `status` is `completed`; the response then has a `download_url` valid for 15
+minutes.
+
+```java
+JsonNode export = marketing.createExport(Collections.singletonMap("type", "contacts"));
+JsonNode ready = marketing.getExport(export.get("id").asText());
+```
+
+### Audit log
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listAuditLog(MarketingListRequest)` | `GET /audit-log` (filters `actor_type`, `actor_id`, `action`, `resource_type`, `resource_id`, `resource_name`, `start_date`, `end_date`) | `MarketingListResponse` |
+
+```java
+MarketingListRequest request = new MarketingListRequest();
+request.setLimit(50);
+request.setParam("action", "broadcast.scheduled").setParam("start_date", "2026-10-01");
+MarketingListResponse entries = marketing.listAuditLog(request);
+```
+
+### Settings
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `getSettings()` | `GET /settings` | `JsonNode` |
+| `updateSettings(Map)` | `PATCH /settings` | `JsonNode` |
+
+Sending a broadcast or enabling an automation needs `business.physical_address`.
+
+```java
+Map<String, Object> business = new HashMap<>();
+business.put("company_name", "Example Health");
+business.put("physical_address", "1 Main St, San Francisco, CA 94105");
+marketing.updateSettings(Collections.singletonMap("business", business));
+```
+
+### Templates
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listTemplates(MarketingListRequest)` | `GET /templates` (filter `folder_id`) | `MarketingListResponse` |
+| `createTemplate(Map)` | `POST /templates` | `JsonNode` |
+| `getTemplate(String template)` | `GET /templates/{template}` | `JsonNode` |
+| `updateTemplate(String template, Map)` | `PATCH /templates/{template}` | `JsonNode` |
+| `deleteTemplate(String template)` | `DELETE /templates/{template}` | `MarketingObjectResponse` |
+| `publishTemplate(String template)` | `POST /templates/{template}/publish` | `JsonNode` |
+| `duplicateTemplate(String template)` | `POST /templates/{template}/duplicate` | `JsonNode` |
+| `renderTemplate(String template, Map)` | `POST /templates/{template}/render` | `JsonNode` |
+| `revertTemplate(String template, String versionId)` | `POST /templates/{template}/revert` | `JsonNode` |
+| `listTemplateVersions(String template, MarketingListRequest)` | `GET /templates/{template}/versions` | `MarketingListResponse` |
+| `getTemplateVersion(String template, String versionId)` | `GET /templates/{template}/versions/{version_id}` | `JsonNode` |
+
+`template` is the template's id or alias.
+
+```java
+JsonNode published = marketing.publishTemplate("welcome-email");
+```
+
+### Template folders
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listTemplateFolders(MarketingListRequest)` | `GET /template-folders` | `MarketingListResponse` |
+| `createTemplateFolder(Map)` | `POST /template-folders` | `JsonNode` |
+| `getTemplateFolder(String id)` | `GET /template-folders/{id}` | `JsonNode` |
+| `updateTemplateFolder(String id, Map)` | `PATCH /template-folders/{id}` | `JsonNode` |
+| `deleteTemplateFolder(String id)` | `DELETE /template-folders/{id}` | `MarketingObjectResponse` |
+
+```java
+JsonNode folder = marketing.createTemplateFolder(Collections.singletonMap("name", "Onboarding"));
+```
+
+### Suppressions
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| `listSuppressions(MarketingListRequest)` | `GET /suppressions` (filters `origin`, `reason`) | `MarketingListResponse` |
+| `createSuppression(Map)` | `POST /suppressions` | `JsonNode` |
+| `getSuppression(String suppression)` | `GET /suppressions/{suppression}` | `JsonNode` |
+| `deleteSuppression(String suppression)` | `DELETE /suppressions/{suppression}` | `MarketingObjectResponse` |
+| `addSuppressions(List<String> emails)` | `POST /suppressions/batch/add` | `JsonNode` |
+| `removeSuppressions(List<String> emails)` | `POST /suppressions/batch/remove` (`emails`) | `JsonNode` |
+| `removeSuppressionsByIds(List<String> ids)` | `POST /suppressions/batch/remove` (`ids`) | `JsonNode` |
+
+`suppression` is the suppression's id or email address. The batch methods take 1 to 100 addresses
+or ids and answer with one entry per row that existed under `data`.
+
+```java
+marketing.addSuppressions(Arrays.asList("a@example.com", "b@example.com"));
+JsonNode suppression = marketing.getSuppression("a@example.com");
+```
+
+### Not wrapped
+
+- **Brands** (`/brands`) are not published at the public base URL.
+- **Unsubscribe page logo** (`PUT` / `DELETE /settings/unsubscribe_page/logo`) is in the contract but
+  not available yet.
+- There are no webhook endpoints under `/v1/email`. Webhook subscriptions are managed through the
+  Webhooks API (`WebhookService`).

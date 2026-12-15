@@ -85,3 +85,20 @@ jobs:
             exit 1
           fi
           echo "OK: $jar contains $classes SDK classes"
+
+  route-check:
+    name: Marketing paths are routed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe every path prefix MarketingService builds
+        run: |
+          src=src/com/paubox/service/MarketingService.java
+          base=$(sed -nE 's#.*EMAIL_API_URL = "([^"]+)".*#\1#p' "$src")
+          test -n "$base"
+          grep -oE '(\(|, |= |^[[:space:]]+)"/[a-z/-]+"' "$src" \
+            | sed -E 's#.*"(/[a-z/-]+)"#\1#; s#/$##' | sort -u > /tmp/paths.txt
+          cat /tmp/paths.txt
+          test "$(wc -l < /tmp/paths.txt)" -ge 14
+          sed "s#^#$base#" /tmp/paths.txt | "$GITHUB_WORKSPACE/.github/scripts/route-check.sh"

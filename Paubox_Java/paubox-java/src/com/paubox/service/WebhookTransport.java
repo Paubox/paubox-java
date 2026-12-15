@@ -1,12 +1,12 @@
 package com.paubox.service;
 
 /**
- * The HTTP calls {@link WebhookService} makes.
+ * The HTTP calls {@link WebhookService} and {@link MarketingService} make.
  *
  * <p>{@link APIHelper} is entirely static, so nothing built on it could be
  * exercised without reaching the network — which is why every test in this
  * repo needs credentials and is skipped by default. This interface is the seam
- * that lets the webhook client be tested offline; production always gets
+ * that lets these clients be tested offline; production always gets
  * {@link ApiHelperTransport}.</p>
  */
 public interface WebhookTransport {
