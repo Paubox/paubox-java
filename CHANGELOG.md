@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0](https://github.com/Paubox/paubox-java/compare/v2.0.0...v2.1.0) (2026-12-15)
+
+
+### Features
+
+* add the Email API's Marketing endpoints (MarketingService) ([#50](https://github.com/Paubox/paubox-java/issues/50)) ([e6b7e71](https://github.com/Paubox/paubox-java/commit/e6b7e71ae6b7e16f70a1c0a726f9ed534e80a698))
+
 ## [2.0.0](https://github.com/Paubox/paubox-java/compare/v1.3.1...v2.0.0) (2026-10-14)
 
 
