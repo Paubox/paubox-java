@@ -3,10 +3,13 @@ package com.paubox.service;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.Collection;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,6 +23,13 @@ import com.paubox.data.MarketingObjectResponse;
 public class MarketingService implements MarketingInterface {
 
 	private static final String EMAIL_API_URL = "https://api.paubox.com/v1/email";
+	private static final String REDACTED = "{redacted}";
+	private static final Set<String> PATH_LITERALS = new HashSet<String>(Arrays.asList("activity", "add",
+			"audience", "audit-log", "automations", "batch", "broadcasts", "cancel", "clicked-links",
+			"consent-history", "contact-properties", "contacts", "duplicate", "engagement", "events", "exports",
+			"forms", "imports", "metrics", "preview", "publish", "recipients", "remove", "render", "restore",
+			"revert", "runs", "segments", "send", "settings", "start", "stop", "suppressions", "template-folders",
+			"templates", "test", "topics", "versions"));
 
 	private final String apiKey;
 	private final String baseUrl;
@@ -275,8 +285,16 @@ public class MarketingService implements MarketingInterface {
 		return call("POST", "/broadcasts/" + segment(id, "id") + "/cancel", null);
 	}
 
-	public MarketingListResponse listBroadcastRecipients(String id, MarketingListRequest request) throws Exception {
-		return list("/broadcasts/" + segment(id, "id") + "/recipients", request);
+	public MarketingListResponse listBroadcastRecipients(String id, String type, MarketingListRequest request)
+			throws Exception {
+		String path = "/broadcasts/" + segment(id, "id") + "/recipients";
+		if (type == null || type.trim().isEmpty()) {
+			throw new PauboxEmailApiException("type cannot be null or empty.");
+		}
+		if (request != null && request.getParams() != null && request.getParams().containsKey("type")) {
+			throw new PauboxEmailApiException("type is a method argument; do not also set it as a param.");
+		}
+		return list(path, Collections.<String, Object>singletonMap("type", type), request);
 	}
 
 	public MarketingListResponse listBroadcastClickedLinks(String id, MarketingListRequest request)
@@ -436,15 +454,24 @@ public class MarketingService implements MarketingInterface {
 	}
 
 	public JsonNode addSuppressions(List<String> emails) throws Exception {
-		return call("POST", "/suppressions/batch/add", emails(emails));
+		return call("POST", "/suppressions/batch/add", batch("emails", emails));
 	}
 
 	public JsonNode removeSuppressions(List<String> emails) throws Exception {
-		return call("POST", "/suppressions/batch/remove", emails(emails));
+		return call("POST", "/suppressions/batch/remove", batch("emails", emails));
+	}
+
+	public JsonNode removeSuppressionsByIds(List<String> ids) throws Exception {
+		return call("POST", "/suppressions/batch/remove", batch("ids", ids));
 	}
 
 	private MarketingListResponse list(String path, MarketingListRequest request) throws Exception {
-		Map<String, Object> params = new LinkedHashMap<String, Object>();
+		return list(path, Collections.<String, Object>emptyMap(), request);
+	}
+
+	private MarketingListResponse list(String path, Map<String, Object> fixed, MarketingListRequest request)
+			throws Exception {
+		Map<String, Object> params = new LinkedHashMap<String, Object>(fixed);
 		if (request != null) {
 			params.put("limit", request.getLimit());
 			params.put("after", request.getAfter());
@@ -482,7 +509,7 @@ public class MarketingService implements MarketingInterface {
 		int status = response.getStatusCode();
 		String responseBody = response.getBody() == null ? "" : response.getBody();
 		if (status < 200 || status > 299) {
-			throw error(method, url, status, responseBody);
+			throw error(method, path, status, responseBody);
 		}
 		if (responseBody.trim().isEmpty()) {
 			return mapper().createObjectNode();
@@ -490,7 +517,7 @@ public class MarketingService implements MarketingInterface {
 		return mapper().readTree(responseBody);
 	}
 
-	private static PauboxEmailApiException error(String method, String url, int status, String responseBody) {
+	private PauboxEmailApiException error(String method, String path, int status, String responseBody) {
 		String name = null;
 		String message = null;
 		try {
@@ -502,10 +529,20 @@ public class MarketingService implements MarketingInterface {
 				if (root.hasNonNull("message")) {
 					message = root.get("message").asText();
 				}
+				JsonNode first = root.path("errors").path(0);
+				if (first.isObject()) {
+					if (name == null && first.hasNonNull("title")) {
+						name = first.get("title").asText();
+					}
+					if (message == null && first.hasNonNull("details")) {
+						message = first.get("details").asText();
+					}
+				}
 			}
 		} catch (IOException ignored) {
 		}
 
+		String url = baseUrl + redact(path);
 		StringBuilder text = new StringBuilder(method + " " + url + " failed: HTTP " + status);
 		if (name != null) {
 			text.append(" ").append(name);
@@ -532,11 +569,24 @@ public class MarketingService implements MarketingInterface {
 		return body;
 	}
 
-	private static Map<String, Object> emails(List<String> emails) throws PauboxEmailApiException {
-		if (emails == null || emails.isEmpty()) {
-			throw new PauboxEmailApiException("emails cannot be null or empty.");
+	private static String redact(String path) {
+		int query = path.indexOf('?');
+		String bare = query < 0 ? path : path.substring(0, query);
+		StringBuilder redacted = new StringBuilder();
+		for (String part : bare.split("/", -1)) {
+			if (part.isEmpty()) {
+				continue;
+			}
+			redacted.append('/').append(PATH_LITERALS.contains(part) ? part : REDACTED);
 		}
-		return Collections.<String, Object>singletonMap("emails", emails);
+		return redacted.toString();
+	}
+
+	private static Map<String, Object> batch(String key, List<String> values) throws PauboxEmailApiException {
+		if (values == null || values.isEmpty()) {
+			throw new PauboxEmailApiException(key + " cannot be null or empty.");
+		}
+		return Collections.<String, Object>singletonMap(key, values);
 	}
 
 	private static String segment(String value, String name) throws Exception {

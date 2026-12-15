@@ -15,6 +15,7 @@ import org.apache.http.client.methods.HttpPut;
 import org.apache.http.client.params.ClientPNames;
 import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.DefaultHttpClient;
+import org.apache.http.impl.conn.PoolingClientConnectionManager;
 import org.apache.http.params.CoreConnectionPNames;
 import org.apache.http.util.EntityUtils;
 
@@ -22,9 +23,15 @@ public class APIHelper {
 
 	private static final int CONNECT_TIMEOUT_MS = 30000;
 	private static final int SOCKET_TIMEOUT_MS = 30000;
+	private static final int MAX_CONNECTIONS = 50;
+	private static final int MAX_CONNECTIONS_PER_ROUTE = 20;
+	private static final DefaultHttpClient HTTP_CLIENT = newClient();
 
 	private static DefaultHttpClient newClient() {
-		DefaultHttpClient httpClient = new DefaultHttpClient();
+		PoolingClientConnectionManager connections = new PoolingClientConnectionManager();
+		connections.setMaxTotal(MAX_CONNECTIONS);
+		connections.setDefaultMaxPerRoute(MAX_CONNECTIONS_PER_ROUTE);
+		DefaultHttpClient httpClient = new DefaultHttpClient(connections);
 		httpClient.getParams().setParameter(CoreConnectionPNames.CONNECTION_TIMEOUT, CONNECT_TIMEOUT_MS);
 		httpClient.getParams().setParameter(CoreConnectionPNames.SO_TIMEOUT, SOCKET_TIMEOUT_MS);
 		httpClient.getParams().setParameter(ClientPNames.HANDLE_REDIRECTS, Boolean.FALSE);
@@ -40,7 +47,7 @@ public class APIHelper {
 	 */
 	public static String callToAPIByGet(String baseAPIUrl, String authHeader) throws Exception {
 		try {
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 			
 			HttpGet getRequest = new HttpGet(baseAPIUrl);			
 			getRequest.addHeader("accept", "application/json");
@@ -92,7 +99,7 @@ public class APIHelper {
 	public  static String callToAPIByPost(String baseAPIUrl, String authHeader, String requestBody) throws Exception {
 		 try {
 
-				DefaultHttpClient httpClient = newClient();
+				DefaultHttpClient httpClient = HTTP_CLIENT;
 				HttpPost postRequest = new HttpPost(baseAPIUrl);
 
 				StringEntity input = new StringEntity(requestBody);
@@ -130,7 +137,7 @@ public class APIHelper {
  */
 	public static int callToAPIByPostReturnCode(String baseAPIUrl, String authHeader, String requestBody) throws Exception {
 		try {
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 			HttpPost postRequest = new HttpPost(baseAPIUrl);
 
 			StringEntity input = new StringEntity(requestBody);
@@ -142,6 +149,7 @@ public class APIHelper {
 			}
 
 			HttpResponse response = httpClient.execute(postRequest);
+			EntityUtils.consume(response.getEntity());
 			return response.getStatusLine().getStatusCode();
 
 		} catch (MalformedURLException e) {
@@ -162,7 +170,7 @@ public class APIHelper {
 	public static String callToAPIByPut(String baseAPIUrl, String authHeader, String requestBody) throws Exception {
 		try {
 
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 			HttpPut putRequest = new HttpPut(baseAPIUrl);
 
 			StringEntity input = new StringEntity(requestBody);
@@ -186,7 +194,7 @@ public class APIHelper {
 
 	public static String callToAPIByDelete(String baseAPIUrl, String authHeader) throws Exception {
 		try {
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 
 			HttpDelete deleteRequest = new HttpDelete(baseAPIUrl);
 			deleteRequest.addHeader("accept", "application/json");
@@ -208,7 +216,7 @@ public class APIHelper {
 	public static String callToAPIByPatch(String baseAPIUrl, String authHeader, String requestBody) throws Exception {
 		try {
 
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 			HttpPatch patchRequest = new HttpPatch(baseAPIUrl);
 
 			StringEntity input = new StringEntity(requestBody);
@@ -240,7 +248,7 @@ public class APIHelper {
  */
 	public static byte[] callToAPIByGetBytes(String baseAPIUrl, String authHeader) throws Exception {
 		try {
-			DefaultHttpClient httpClient = newClient();
+			DefaultHttpClient httpClient = HTTP_CLIENT;
 
 			HttpGet getRequest = new HttpGet(baseAPIUrl);
 			getRequest.addHeader("accept", "*/*");
@@ -252,6 +260,7 @@ public class APIHelper {
 			HttpResponse response = httpClient.execute(getRequest);
 			int code = response.getStatusLine().getStatusCode();
 			if (code != 200) {
+				EntityUtils.consume(response.getEntity());
 				throw new Exception("Unexpected response code: " + code);
 			}
 			return EntityUtils.toByteArray(response.getEntity());
@@ -277,7 +286,7 @@ public class APIHelper {
 			if (null != authHeader) {
 				request.addHeader("Authorization", authHeader);
 			}
-			return readResponse(newClient().execute(request));
+			return readResponse(HTTP_CLIENT.execute(request));
 
 		} catch (ClientProtocolException e) {
 			throw new Exception(e);
@@ -305,7 +314,7 @@ public class APIHelper {
 			if (null != authHeader) {
 				request.addHeader("Authorization", authHeader);
 			}
-			return readResponse(newClient().execute(request));
+			return readResponse(HTTP_CLIENT.execute(request));
 
 		} catch (ClientProtocolException e) {
 			throw new Exception(e);
@@ -333,7 +342,7 @@ public class APIHelper {
 			if (null != authHeader) {
 				request.addHeader("Authorization", authHeader);
 			}
-			return readResponse(newClient().execute(request));
+			return readResponse(HTTP_CLIENT.execute(request));
 
 		} catch (ClientProtocolException e) {
 			throw new Exception(e);
@@ -356,7 +365,7 @@ public class APIHelper {
 			if (null != authHeader) {
 				request.addHeader("Authorization", authHeader);
 			}
-			return readResponse(newClient().execute(request));
+			return readResponse(HTTP_CLIENT.execute(request));
 
 		} catch (ClientProtocolException e) {
 			throw new Exception(e);

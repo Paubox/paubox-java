@@ -789,9 +789,12 @@ takes the key directly, and `new MarketingService(apiKey, baseUrl, transport)` t
 - **Lists** return `MarketingListResponse`: `getObject()` (`"list"`), `isHasMore()` and `getData()`, a
   `List<JsonNode>`, newest first.
 - **Everything else** (single reads, status changes, previews, metrics, imports, exports, templates,
-  suppressions, settings) returns the response body as a Jackson `JsonNode`.
-- **Path ids** are URL-encoded, so contacts can be addressed by email, events by name, templates by
-  alias and suppressions by email address.
+  suppressions, settings) returns the response body as a Jackson `JsonNode`. Templates and template
+  folders answer create, update, publish, duplicate and revert with the full object, as do
+  `createSuppression`, `createExport` (HTTP 202), `createContactImport` and `startContactImport`;
+  those are not `{"object", "id"}` references.
+- **Path ids** are URL-encoded (a space is sent as `%20`), so contacts can be addressed by email,
+  events by name, templates by alias and suppressions by email address.
 - Timestamps are RFC 3339 strings and ids are UUIDs.
 
 ### Paging and filters
@@ -822,9 +825,23 @@ The metrics methods take their query parameters as a `Map<String, Object>` in th
 
 ### Errors
 
-A non-2xx response throws `com.paubox.common.PauboxEmailApiException`. The API's error body is
-`{"statusCode", "name", "message"}`; switch on `getName()`, since the message is for people and can
-change.
+A non-2xx response throws `com.paubox.common.PauboxEmailApiException`. Errors come back in one of
+two formats:
+
+- Marketing resources (contacts, segments, broadcasts and the rest) answer
+  `{"statusCode": 403, "name": "invalid_api_key", "message": "API key is invalid"}`.
+- Templates, template folders and suppressions answer authentication failures (a bad key or an
+  inactive account) as
+  `{"errors": [{"code": 401, "title": "Invalid Access Token", "details": "Access token is missing or does not match endpoint username"}]}`.
+  Their other errors use the first format.
+
+`getName()` is `name`, or `errors[0].title` when there is no `name`; the message carries `message`,
+or `errors[0].details`. The HTTP status (also `errors[0].code`) is on `getStatusCode()`. Switch on
+the status and `getName()`, since the message is for people and can change.
+
+`getMessage()` and `getUrl()` never carry the values you put in the path or query: each id, email
+address, event name or template alias is replaced with `{redacted}` and the query string is dropped,
+so contact email addresses don't end up in logs. `getResponseBody()` is the raw response.
 
 ```java
 try {
@@ -833,7 +850,7 @@ try {
     e.getStatusCode();   // 409, or 0 when the request never left the SDK
     e.getName();         // "conflict"
     e.getMessage();      // POST https://api.paubox.com/v1/email/contacts failed: HTTP 409 conflict: ...
-    e.getUrl();
+    e.getUrl();          // https://api.paubox.com/v1/email/contacts/{redacted} for a path with an id
     e.getResponseBody(); // raw response
 }
 ```
@@ -841,6 +858,7 @@ try {
 | Status | `name` | When |
 |---|---|---|
 | 401 | `missing_api_key` | No key was sent |
+| 401 | `Invalid Access Token` | Templates, template folders and suppressions: the key is wrong or the account isn't active |
 | 403 | `invalid_api_key` | The key is unknown, revoked or lacks the `email_api` / `marketing` scope |
 | 403 | `forbidden` | The key's Email API account isn't active |
 | 404 | `not_found` | The resource isn't one of your account's |
@@ -850,7 +868,8 @@ try {
 | 500 | `internal_server_error` | Something failed on Paubox's side |
 | 503 | `service_unavailable` | A dependency is unreachable. Retry with backoff |
 
-A null body, an empty id, an id of `.` or `..`, or an empty email list is rejected locally with
+A null body, an empty id, an id of `.` or `..`, an empty recipients `type`, or an empty email or id
+list is rejected locally with
 `getStatusCode()` of 0, before any request is made.
 
 ---
@@ -1032,7 +1051,7 @@ JsonNode accepted = marketing.sendEvent(event);
 | `testBroadcast(String id, Map)` | `POST /broadcasts/{id}/test` | `JsonNode` |
 | `sendBroadcast(String id, Map)` | `POST /broadcasts/{id}/send` | `JsonNode` |
 | `cancelBroadcast(String id)` | `POST /broadcasts/{id}/cancel` | `JsonNode` |
-| `listBroadcastRecipients(String id, MarketingListRequest)` | `GET /broadcasts/{id}/recipients` (filters `type`, `email`, `bounce_type`, `url`) | `MarketingListResponse` |
+| `listBroadcastRecipients(String id, String type, MarketingListRequest)` | `GET /broadcasts/{id}/recipients` (`type` required; filters `email`, `bounce_type`, `url`) | `MarketingListResponse` |
 | `listBroadcastClickedLinks(String id, MarketingListRequest)` | `GET /broadcasts/{id}/clicked-links` | `MarketingListResponse` |
 
 `previewBroadcast` and `sendBroadcast` accept `null` for an empty body. Creating a broadcast makes a
@@ -1164,10 +1183,11 @@ JsonNode folder = marketing.createTemplateFolder(Collections.singletonMap("name"
 | `getSuppression(String suppression)` | `GET /suppressions/{suppression}` | `JsonNode` |
 | `deleteSuppression(String suppression)` | `DELETE /suppressions/{suppression}` | `MarketingObjectResponse` |
 | `addSuppressions(List<String> emails)` | `POST /suppressions/batch/add` | `JsonNode` |
-| `removeSuppressions(List<String> emails)` | `POST /suppressions/batch/remove` | `JsonNode` |
+| `removeSuppressions(List<String> emails)` | `POST /suppressions/batch/remove` (`emails`) | `JsonNode` |
+| `removeSuppressionsByIds(List<String> ids)` | `POST /suppressions/batch/remove` (`ids`) | `JsonNode` |
 
 `suppression` is the suppression's id or email address. The batch methods take 1 to 100 addresses
-and answer with one entry per address under `data`.
+or ids and answer with one entry per row that existed under `data`.
 
 ```java
 marketing.addSuppressions(Arrays.asList("a@example.com", "b@example.com"));

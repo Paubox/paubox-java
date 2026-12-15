@@ -1,6 +1,7 @@
 package test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -419,8 +420,13 @@ public class MarketingServiceTest {
 
 		marketing.cancelBroadcast(ID);
 		assertCall(transport, "POST", "/broadcasts/" + ID + "/cancel");
-		marketing.listBroadcastRecipients(ID, new MarketingListRequest().setParam("type", "opened"));
-		assertCall(transport, "GET", "/broadcasts/" + ID + "/recipients?type=opened");
+		MarketingListRequest recipients = new MarketingListRequest();
+		recipients.setLimit(10);
+		recipients.setParam("email", "jane@example.com");
+		marketing.listBroadcastRecipients(ID, "opened", recipients);
+		assertCall(transport, "GET", "/broadcasts/" + ID + "/recipients?type=opened&limit=10&email=jane%40example.com");
+		marketing.listBroadcastRecipients(ID, "clicked", null);
+		assertCall(transport, "GET", "/broadcasts/" + ID + "/recipients?type=clicked");
 		marketing.listBroadcastClickedLinks(ID, null);
 		assertCall(transport, "GET", "/broadcasts/" + ID + "/clicked-links");
 	}
@@ -536,6 +542,10 @@ public class MarketingServiceTest {
 
 		marketing.removeSuppressions(Arrays.asList("a@example.com"));
 		assertCall(transport, "POST", "/suppressions/batch/remove");
+		assertEquals(json("{\"emails\":[\"a@example.com\"]}"), json(transport.bodies.get(transport.bodies.size() - 1)));
+		marketing.removeSuppressionsByIds(Arrays.asList(ID));
+		assertCall(transport, "POST", "/suppressions/batch/remove");
+		assertEquals(json("{\"ids\":[\"" + ID + "\"]}"), json(transport.bodies.get(transport.bodies.size() - 1)));
 		marketing.listSuppressions(new MarketingListRequest().setParam("reason", "manual"));
 		assertCall(transport, "GET", "/suppressions?reason=manual");
 		marketing.createSuppression(body("email", "c@example.com"));
@@ -549,8 +559,106 @@ public class MarketingServiceTest {
 			marketing.addSuppressions(new ArrayList<String>());
 			fail("Expected PauboxEmailApiException");
 		} catch (PauboxEmailApiException expected) {
-			assertEquals(6, transport.urls.size());
+			assertEquals(7, transport.urls.size());
 		}
+		try {
+			marketing.removeSuppressionsByIds(null);
+			fail("Expected PauboxEmailApiException");
+		} catch (PauboxEmailApiException expected) {
+			assertEquals(7, transport.urls.size());
+		}
+	}
+
+	@Test
+	public void recipientsRequireAType() throws Exception {
+		RecordingTransport transport = new RecordingTransport(200, EMPTY_LIST);
+		MarketingService marketing = service(transport);
+		for (String bad : new String[] { null, "", "  " }) {
+			try {
+				marketing.listBroadcastRecipients(ID, bad, null);
+				fail("Expected PauboxEmailApiException for " + bad);
+			} catch (PauboxEmailApiException expected) {
+			}
+		}
+		try {
+			marketing.listBroadcastRecipients(ID, "opened", new MarketingListRequest().setParam("type", "clicked"));
+			fail("Expected PauboxEmailApiException");
+		} catch (PauboxEmailApiException expected) {
+		}
+		assertTrue(transport.urls.isEmpty());
+	}
+
+	@Test
+	public void invalidApiKeyBodyMapsNameAndMessage() throws Exception {
+		String error = "{\"statusCode\":403,\"name\":\"invalid_api_key\",\"message\":\"API key is invalid\"}";
+		RecordingTransport transport = new RecordingTransport(403, error);
+		try {
+			service(transport).listContacts(null);
+			fail("Expected PauboxEmailApiException");
+		} catch (PauboxEmailApiException e) {
+			assertEquals(403, e.getStatusCode());
+			assertEquals("invalid_api_key", e.getName());
+			assertTrue(e.getMessage().endsWith("HTTP 403 invalid_api_key: API key is invalid"));
+		}
+	}
+
+	@Test
+	public void errorsArrayBodyFromTemplatesAndSuppressionsMapsTitleAndDetails() throws Exception {
+		String error = "{\"errors\":[{\"code\":401,\"details\":\"Access token is missing or does not match endpoint username\","
+				+ "\"title\":\"Invalid Access Token\"}]}";
+		RecordingTransport transport = new RecordingTransport(401, error);
+		MarketingService marketing = service(transport);
+		for (int i = 0; i < 3; i++) {
+			try {
+				if (i == 0) {
+					marketing.listTemplates(null);
+				} else if (i == 1) {
+					marketing.listTemplateFolders(null);
+				} else {
+					marketing.listSuppressions(null);
+				}
+				fail("Expected PauboxEmailApiException");
+			} catch (PauboxEmailApiException e) {
+				assertEquals(401, e.getStatusCode());
+				assertEquals("Invalid Access Token", e.getName());
+				assertTrue(e.getMessage(), e.getMessage().endsWith(
+						"HTTP 401 Invalid Access Token: Access token is missing or does not match endpoint username"));
+				assertEquals(error, e.getResponseBody());
+			}
+		}
+	}
+
+	@Test
+	public void errorMessagesAndUrlsRedactPathValuesAndQueries() throws Exception {
+		String error = "{\"statusCode\":404,\"name\":\"not_found\",\"message\":\"contact not found\"}";
+		RecordingTransport transport = new RecordingTransport(404, error);
+		MarketingService marketing = service(transport);
+		try {
+			marketing.listContactSegments("jane.doe@example.com", new MarketingListRequest().setParam("search", "jane"));
+			fail("Expected PauboxEmailApiException");
+		} catch (PauboxEmailApiException e) {
+			assertTrue(transport.urls.get(0).contains("jane.doe%40example.com"));
+			assertEquals(BASE + "/contacts/{redacted}/segments", e.getUrl());
+			assertEquals("GET " + BASE + "/contacts/{redacted}/segments failed: HTTP 404 not_found: contact not found",
+					e.getMessage());
+			assertFalse(e.getMessage().contains("jane"));
+		}
+		try {
+			marketing.deleteSuppression("john smith@example.com");
+			fail("Expected PauboxEmailApiException");
+		} catch (PauboxEmailApiException e) {
+			assertEquals(BASE + "/suppressions/{redacted}", e.getUrl());
+			assertFalse(e.getMessage().contains("john"));
+		}
+	}
+
+	@Test
+	public void pathSegmentsEncodeSpacesAsPercent20() throws Exception {
+		RecordingTransport transport = new RecordingTransport(200, REF);
+
+		service(transport).getEvent("plan upgraded");
+
+		assertCall(transport, "GET", "/events/plan%20upgraded");
 	}
 
 	@Test

@@ -124,7 +124,7 @@ public interface MarketingInterface {
 
 	JsonNode cancelBroadcast(String id) throws Exception;
 
-	MarketingListResponse listBroadcastRecipients(String id, MarketingListRequest request) throws Exception;
+	MarketingListResponse listBroadcastRecipients(String id, String type, MarketingListRequest request) throws Exception;
 
 	MarketingListResponse listBroadcastClickedLinks(String id, MarketingListRequest request) throws Exception;
 
@@ -203,4 +203,6 @@ public interface MarketingInterface {
 	JsonNode addSuppressions(List<String> emails) throws Exception;
 
 	JsonNode removeSuppressions(List<String> emails) throws Exception;
+
+	JsonNode removeSuppressionsByIds(List<String> ids) throws Exception;
 }

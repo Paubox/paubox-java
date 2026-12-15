@@ -540,9 +540,11 @@ MarketingInterface marketing = new MarketingService();
 ```
 
 `new MarketingService("YOUR-API-KEY")` takes the key directly. Request bodies are
-`Map<String, Object>` with the API's snake_case field names. Creates, updates and deletes return
-`MarketingObjectResponse` (`getObject()`, `getId()`, `isDeleted()`), lists return
-`MarketingListResponse`, and everything else returns a Jackson `JsonNode`. Every method is listed
+`Map<String, Object>` with the API's snake_case field names. Deletes, and the creates and updates
+the API answers with `{object, id}`, return `MarketingObjectResponse` (`getObject()`, `getId()`,
+`isDeleted()`). Lists return `MarketingListResponse`, and everything else returns a Jackson
+`JsonNode`, including the full objects that templates, template folders, suppressions, exports and
+contact imports return from their creates and updates. Every method is listed
 in [api.md](api.md#email-api-marketing).
 
 <a name="#marketing-contacts"></a>
@@ -627,7 +629,11 @@ while (page.isHasMore()) {
 <a name="#marketing-error-handling"></a>
 ### Marketing error handling
 
-A non-2xx response throws `PauboxEmailApiException`. Switch on `getName()`, the API's error name:
+A non-2xx response throws `PauboxEmailApiException`. Switch on `getName()`, the API's error name.
+Templates, template folders and suppressions answer authentication failures with
+`{"errors": [{"code", "title", "details"}]}` instead; for those `getName()` is the `title`
+(`Invalid Access Token`) and the message carries `details`. Ids, email addresses and query strings
+are redacted from `getMessage()` and `getUrl()`:
 
 ```java
 import com.paubox.common.PauboxEmailApiException;
