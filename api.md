@@ -181,12 +181,14 @@ Form form = forms.getForm("550e8400-e29b-41d4-a716-446655440000");
 | `signatureConfirmationLabel` | `String` | Label for signature confirmation |
 | `submissionCount` | `int` | Total submissions received |
 | `type` | `String` | Optional form type (e.g. `marketing_form`) |
-| `subscriptionListId` | `String` | Optional marketing subscription list ID |
+| `subscriptionListId` | `String` | Legacy Paubox Marketing subscription list linked to the form, if any (see below) |
 | `oldFormId` | `Integer` | Legacy form ID, if migrated |
 | `deleted` | `boolean` | Whether the form is soft-deleted |
 | `archived` | `boolean` | Whether the form is archived |
 | `createdAt` | `String` | ISO 8601 creation timestamp |
 | `updatedAt` | `String` | ISO 8601 last-updated timestamp |
+
+`subscriptionListId` links a form to a legacy Paubox Marketing subscription list. The Forms service still honours it for forms already linked that way, but new forms should be linked to a Marketing segment in the Email API with `POST https://api.paubox.com/v1/email/segments/{segment_id}/forms` (body `{"form_id": "..."}`).
 
 Throws `IOException` if the form is not found (404).
 
@@ -323,7 +325,7 @@ String newFormId = forms.createForm(request);
 | `recipient` | `String` | No | Comma-separated emails notified on submission |
 | `signable` | `Boolean` | No | Whether the form has a signature field |
 | `signatureConfirmationLabel` | `String` | No | Label for signature confirmation |
-| `subscriptionListId` | `String` | No | Marketing subscription list ID |
+| `subscriptionListId` | `String` | No | Legacy Paubox Marketing subscription list ID (see [`getForm`](#getform)) |
 | `type` | `String` | No | Form type (e.g. `marketing_form`) |
 | `active` | `Boolean` | No | Whether the form accepts submissions |
 | `submissionCount` | `Integer` | No | Initial submission count |
@@ -378,7 +380,7 @@ UpdateFormResponse response = forms.updateForm(formId, request);
 | `vanityUrl` | `String` | New vanity URL slug |
 | `recipient` | `String` | Comma-separated notification emails |
 | `active` | `Boolean` | Enable/disable submissions |
-| `subscriptionListId` | `String` | Marketing subscription list ID |
+| `subscriptionListId` | `String` | Legacy Paubox Marketing subscription list ID (see [`getForm`](#getform)) |
 
 **UpdateFormResponse fields**
 
