@@ -17,6 +17,12 @@ The API wrapper allows you to construct and send messages.
   * [Paubox Forms](#paubox-forms)
     * [Respondent endpoints](#forms-respondent-endpoints)
     * [Forms management](#forms-management)
+* [Marketing](#marketing)
+  * [Contacts](#marketing-contacts)
+  * [Segments, topics and events](#marketing-segments-topics-and-events)
+  * [Broadcasts and automations](#marketing-broadcasts-and-automations)
+  * [Paging](#marketing-paging)
+  * [Marketing error handling](#marketing-error-handling)
 * [Webhooks](#webhooks)
   * [Creating a webhook endpoint](#creating-a-webhook-endpoint)
   * [Listing webhook endpoints](#listing-webhook-endpoints)
@@ -514,6 +520,124 @@ static void DownloadSubmissions(String formId, String submissionId) throws Excep
     // A single submission, as PDF
     byte[] pdf = forms.downloadSubmissionPdf(formId, submissionId);
     Files.write(Paths.get("submission.pdf"), pdf);
+}
+```
+
+<a name="#marketing"></a>
+## Marketing
+
+Contacts, segments, topics, events, broadcasts, automations, contact imports, exports, templates,
+suppressions, settings and the audit log are part of the Paubox Email API, at
+`https://api.paubox.com/v1/email`. `MarketingService` uses the same Email API key as `EmailService`
+(a key with the `email_api` or `marketing` scope); there is no separate key.
+
+```java
+import com.paubox.service.MarketingInterface;
+import com.paubox.service.MarketingService;
+
+ConfigurationManager.getProperties("/path/to/config.properties");
+MarketingInterface marketing = new MarketingService();
+```
+
+`new MarketingService("YOUR-API-KEY")` takes the key directly. Request bodies are
+`Map<String, Object>` with the API's snake_case field names. Creates, updates and deletes return
+`MarketingObjectResponse` (`getObject()`, `getId()`, `isDeleted()`), lists return
+`MarketingListResponse`, and everything else returns a Jackson `JsonNode`. Every method is listed
+in [api.md](api.md#email-api-marketing).
+
+<a name="#marketing-contacts"></a>
+### Contacts
+
+Contacts can be addressed by id or email address.
+
+```java
+Map<String, Object> contact = new HashMap<>();
+contact.put("email", "jane@example.com");
+contact.put("first_name", "Jane");
+MarketingObjectResponse created = marketing.createContact(contact);
+
+JsonNode jane = marketing.getContact("jane@example.com");
+marketing.addContactToSegment("jane@example.com", segmentId);
+
+MarketingObjectResponse deleted = marketing.deleteContact(created.getId());
+deleted.isDeleted(); // true
+```
+
+<a name="#marketing-segments-topics-and-events"></a>
+### Segments, topics and events
+
+```java
+MarketingObjectResponse signups = marketing.createSegment(Collections.singletonMap("name", "Form signups"));
+marketing.linkFormToSegment(signups.getId(), "your-form-id");
+
+Map<String, Object> topic = new HashMap<>();
+topic.put("name", "Product news");
+topic.put("default_subscription", "opt_in");
+marketing.createTopic(topic);
+
+Map<String, Object> event = new HashMap<>();
+event.put("event", "plan_upgraded");
+event.put("email", "jane@example.com");
+marketing.sendEvent(event);
+```
+
+<a name="#marketing-broadcasts-and-automations"></a>
+### Broadcasts and automations
+
+Creating a broadcast makes a draft; check the audience, then send it.
+
+```java
+Map<String, Object> broadcast = new HashMap<>();
+broadcast.put("name", "October update");
+broadcast.put("segment_id", segmentId);
+broadcast.put("from", "news@example.com");
+broadcast.put("subject", "What is new in October");
+broadcast.put("html", "<p>Hi {{contact.first_name}}</p>");
+String broadcastId = marketing.createBroadcast(broadcast).getId();
+
+JsonNode audience = marketing.getBroadcastAudience(broadcastId);
+
+Map<String, Object> send = new HashMap<>();
+send.put("scheduled_at", "in 2 hours");
+send.put("expected_recipients_count", audience.get("recipients_count").asInt());
+marketing.sendBroadcast(broadcastId, send);
+
+marketing.updateAutomation(automationId, Collections.singletonMap("status", "enabled"));
+```
+
+<a name="#marketing-paging"></a>
+### Paging
+
+Lists use cursor paging: `limit` (1-100), and `after` or `before` set to an id from the current
+page. Other filters go through `setParam`.
+
+```java
+MarketingListRequest request = new MarketingListRequest();
+request.setLimit(100);
+request.setParam("status", Arrays.asList("subscribed"));
+MarketingListResponse page = marketing.listContacts(request);
+
+while (page.isHasMore()) {
+    List<JsonNode> rows = page.getData();
+    request.setAfter(rows.get(rows.size() - 1).get("id").asText());
+    page = marketing.listContacts(request);
+}
+```
+
+<a name="#marketing-error-handling"></a>
+### Marketing error handling
+
+A non-2xx response throws `PauboxEmailApiException`. Switch on `getName()`, the API's error name:
+
+```java
+import com.paubox.common.PauboxEmailApiException;
+
+try {
+    marketing.createContact(contact);
+} catch (PauboxEmailApiException e) {
+    System.out.println(e.getStatusCode());    // 409
+    System.out.println(e.getName());          // conflict
+    System.out.println(e.getResponseBody());  // raw response
 }
 ```
 
