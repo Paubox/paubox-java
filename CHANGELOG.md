@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0](https://github.com/Paubox/paubox-java/compare/v2.1.0...v2.2.0) (2027-01-01)
+
+
+### Features
+
+* **forms:** submit to forms that require hCaptcha with the API key ([#52](https://github.com/Paubox/paubox-java/issues/52)) ([63bf4c6](https://github.com/Paubox/paubox-java/commit/63bf4c6a607ec512f50770595f7351ad46e85933))
+
+
+### Bug Fixes
+
+* **forms:** send submissions as UTF-8, so characters such as the ʻokina are kept ([63bf4c6](https://github.com/Paubox/paubox-java/commit/63bf4c6a607ec512f50770595f7351ad46e85933))
+
 ## [2.1.0](https://github.com/Paubox/paubox-java/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
