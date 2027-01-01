@@ -116,7 +116,7 @@ Authentication: **None** for respondent endpoints (`getForm`, `submitForm`); **s
 
 #### Authentication
 
-Respondent endpoints (`getForm`, `submitForm`) are public — no credentials needed.
+Respondent endpoints (`getForm`, `submitForm`) are public — no credentials needed, except to submit to a form that [requires hCaptcha](#submitform).
 
 All other Forms methods (management endpoints) require a **scoped API key** with the `forms` scope, created in the Paubox admin dashboard. The SDK sends it as `Authorization: Bearer {FORMS_API_KEY}`. Calling a management method without a key throws `Exception`.
 
@@ -196,7 +196,7 @@ Throws `IOException` if the form is not found (404).
 
 ### submitForm
 
-Submit a respondent's answers for a form. Public — no API key. On success the service stores the submission, increments the form's submission count, and emails recipients if configured.
+Submit a respondent's answers for a form. Public — no API key, unless the form requires hCaptcha (below). On success the service stores the submission, increments the form's submission count, and emails recipients if configured.
 
 ```java
 Map<String, Object> data = new HashMap<>();
@@ -248,6 +248,8 @@ forms.submitForm(formId, submission);
 ```
 
 Returns `void` on success (HTTP 201). Throws `Exception` on 400 (missing `form_data`) or 404 (form not found).
+
+**Forms that require hCaptcha:** only a person on the form page can pass that check. For such a form, `submitForm` sends the response with the client's API key instead (`new FormsService(apiKey)` or `FORMSAPIKEY`). The key needs the `forms` scope and access to the form, and is sent only when the form asks for it. Without such a key nothing is submitted, and the `Exception` says the form requires hCaptcha.
 
 ---
 

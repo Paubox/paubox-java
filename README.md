@@ -345,6 +345,8 @@ static void SubmitFormWithAttachment(String formId) throws Exception {
 
 Maximum submission size is **250 MB** to accommodate file attachments.
 
+A form that requires hCaptcha takes a submission from code only with an API key: see [submitForm](api.md#submitform).
+
 <a name="forms-management"></a>
 ### Forms management
 

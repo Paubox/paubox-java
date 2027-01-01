@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.paubox.common.Constants;
 import com.paubox.data.CopyFormRequest;
@@ -26,17 +27,23 @@ public class FormsService implements FormsInterface {
     private static final Pattern UUID_PATTERN = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private final String apiKey;
+    private final String baseUrl;
 
     public FormsService() {
-        this.apiKey = Constants.FORMS_API_KEY;
+        this(Constants.FORMS_API_KEY);
     }
 
     public FormsService(String apiKey) {
+        this(apiKey, FORMS_BASE_URL);
+    }
+
+    public FormsService(String apiKey, String baseUrl) {
         this.apiKey = apiKey;
+        this.baseUrl = baseUrl;
     }
 
     public Form getForm(String formId) throws Exception {
-        String url = FORMS_BASE_URL + "/public/form_data/" + formId;
+        String url = baseUrl + "/public/form_data/" + formId;
         String responseStr = APIHelper.callToAPIByGet(url, null);
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -51,16 +58,41 @@ public class FormsService implements FormsInterface {
         if (submission == null || submission.getFormData() == null) {
             throw new Exception("form_data cannot be null.");
         }
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/submissions";
+        String url = baseUrl + "/api/forms/" + formId + "/submissions";
         ObjectMapper mapper = new ObjectMapper();
         String requestBody = mapper.writeValueAsString(submission);
-        int statusCode = APIHelper.callToAPIByPostReturnCode(url, null, requestBody);
+
+        // Sends no key at first. A form that requires hCaptcha refuses that and takes
+        // a key that can access it instead, so the response is sent again with the key,
+        // if there is one. The refused request stored nothing, so this can't create a
+        // duplicate. A key sent up front would also let a response into an unpublished form.
+        ApiResponse response = APIHelper.callToAPIByPostWithResponse(url, null, requestBody);
+        if (isCaptchaRequired(response) && apiKey != null && !apiKey.trim().isEmpty()) {
+            response = APIHelper.callToAPIByPostWithResponse(url, authHeader(), requestBody);
+        }
+
+        int statusCode = response.getStatusCode();
         if (statusCode == 404) {
             throw new Exception("Form not found.");
         } else if (statusCode == 400) {
             throw new Exception("Bad request: missing or invalid form_data.");
+        } else if (isCaptchaRequired(response)) {
+            throw new Exception("Nothing was submitted: this form requires hCaptcha. To submit it from code, "
+                    + "use an API key that has the 'forms' scope and can access the form.");
         } else if (statusCode != 201) {
             throw new Exception("Unexpected response code: " + statusCode);
+        }
+    }
+
+    private static boolean isCaptchaRequired(ApiResponse response) {
+        if (response.getStatusCode() != 422) {
+            return false;
+        }
+        try {
+            JsonNode body = new ObjectMapper().readTree(response.getBody());
+            return body != null && "captcha_required".equals(body.path("code").asText());
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -77,7 +109,7 @@ public class FormsService implements FormsInterface {
             appendParam(queryString, "page", query.getPage());
             appendParam(queryString, "items", query.getItems());
         }
-        String url = FORMS_BASE_URL + "/api/forms" + queryString.toString();
+        String url = baseUrl + "/api/forms" + queryString.toString();
         String responseStr = APIHelper.callToAPIByGet(url, authHeader());
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -96,7 +128,7 @@ public class FormsService implements FormsInterface {
                 || request.getCustomerId() == null || request.getVersion() == null) {
             throw new Exception("title, form_json, customer_id and version cannot be null.");
         }
-        String url = FORMS_BASE_URL + "/api/forms";
+        String url = baseUrl + "/api/forms";
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         String requestBody = mapper.writeValueAsString(request);
@@ -110,7 +142,7 @@ public class FormsService implements FormsInterface {
 
     public Form getFormById(String formId) throws Exception {
         validateUuid(formId, "formId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId;
+        String url = baseUrl + "/api/forms/" + formId;
         String responseStr = APIHelper.callToAPIByGet(url, authHeader());
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -126,7 +158,7 @@ public class FormsService implements FormsInterface {
         if (request == null) {
             throw new Exception("UpdateFormRequest cannot be null.");
         }
-        String url = FORMS_BASE_URL + "/api/forms/" + formId;
+        String url = baseUrl + "/api/forms/" + formId;
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         String requestBody = mapper.writeValueAsString(request);
@@ -140,13 +172,13 @@ public class FormsService implements FormsInterface {
 
     public void archiveForm(String formId) throws Exception {
         validateUuid(formId, "formId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/archive";
+        String url = baseUrl + "/api/forms/" + formId + "/archive";
         postWithoutBody(url);
     }
 
     public void unarchiveForm(String formId) throws Exception {
         validateUuid(formId, "formId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/unarchive";
+        String url = baseUrl + "/api/forms/" + formId + "/unarchive";
         postWithoutBody(url);
     }
 
@@ -155,7 +187,7 @@ public class FormsService implements FormsInterface {
         if (newTitle == null || newTitle.isEmpty()) {
             throw new Exception("newTitle cannot be null or empty.");
         }
-        String url = FORMS_BASE_URL + "/api/forms/copy";
+        String url = baseUrl + "/api/forms/copy";
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         String requestBody = mapper.writeValueAsString(new CopyFormRequest(formId, newTitle));
@@ -168,7 +200,7 @@ public class FormsService implements FormsInterface {
     }
 
     public FormStats getFormStats(Integer customerId) throws Exception {
-        String url = FORMS_BASE_URL + "/api/forms/stats";
+        String url = baseUrl + "/api/forms/stats";
         if (customerId != null) {
             url = url + "?customer_id=" + customerId;
         }
@@ -191,7 +223,7 @@ public class FormsService implements FormsInterface {
             appendParam(queryString, "page", query.getPage());
             appendParam(queryString, "items", query.getItems());
         }
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/submissions" + queryString.toString();
+        String url = baseUrl + "/api/forms/" + formId + "/submissions" + queryString.toString();
         String responseStr = APIHelper.callToAPIByGet(url, authHeader());
         ObjectMapper mapper = new ObjectMapper();
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -204,21 +236,21 @@ public class FormsService implements FormsInterface {
 
     public byte[] downloadSubmissionsCsv(String formId) throws Exception {
         validateUuid(formId, "formId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/submissions/submission-csv";
+        String url = baseUrl + "/api/forms/" + formId + "/submissions/submission-csv";
         return APIHelper.callToAPIByGetBytes(url, authHeader());
     }
 
     public byte[] downloadSubmissionCsv(String formId, String submissionId) throws Exception {
         validateUuid(formId, "formId");
         validateUuid(submissionId, "submissionId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/submissions/submission-csv/" + submissionId;
+        String url = baseUrl + "/api/forms/" + formId + "/submissions/submission-csv/" + submissionId;
         return APIHelper.callToAPIByGetBytes(url, authHeader());
     }
 
     public byte[] downloadSubmissionPdf(String formId, String submissionId) throws Exception {
         validateUuid(formId, "formId");
         validateUuid(submissionId, "submissionId");
-        String url = FORMS_BASE_URL + "/api/forms/" + formId + "/submissions/" + submissionId + "/submission-pdf";
+        String url = baseUrl + "/api/forms/" + formId + "/submissions/" + submissionId + "/submission-pdf";
         return APIHelper.callToAPIByGetBytes(url, authHeader());
     }
 

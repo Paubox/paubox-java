@@ -75,7 +75,7 @@ CUSTOMER_ID=12345
 `EmailService` passes `"Token token=" + Constants.API_KEY` as the `Authorization` header via `APIHelper.callToAPIByGet` / `callToAPIByPost`. Responses are JSON — deserialize with Jackson `ObjectMapper` using `FAIL_ON_UNKNOWN_PROPERTIES = false`.
 
 ### Public endpoints (Forms API)
-For the respondent endpoints (`getForm`, `submitForm`), `FormsService` passes `null` for the auth header (already handled by `APIHelper`). The submit endpoint returns HTTP 201 with an empty body, so it uses `APIHelper.callToAPIByPostReturnCode` which returns the status code as an int instead of the body string.
+For the respondent endpoints (`getForm`, `submitForm`), `FormsService` passes `null` for the auth header (already handled by `APIHelper`). The submit endpoint returns HTTP 201 with an empty body, so it uses `APIHelper.callToAPIByPostWithResponse`, which returns the status with the body. After a 422 `captcha_required` (the form requires hCaptcha), `submitForm` sends the response once more with the key, if there is one; don't send the key up front, because it also lets a response into an unpublished form.
 
 ### Scoped-key endpoints (Forms API management)
 All other Forms methods pass `"Bearer " + apiKey` as the `Authorization` header. The key is a scoped API key with the `forms` scope, held in a `private final String apiKey` field on `FormsService`: `new FormsService(String apiKey)` sets it explicitly, and the no-arg constructor falls back to `Constants.FORMS_API_KEY` (loaded by `ConfigurationManager` from the `FORMSAPIKEY` property). A missing key only fails when an authenticated method is called. Binary exports (CSV/PDF) use `APIHelper.callToAPIByGetBytes`, which returns `byte[]`; `updateForm` uses `APIHelper.callToAPIByPut`.
